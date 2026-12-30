@@ -105,6 +105,14 @@ def write_plate(title, items, objects):
             z.writestr(ZipInfo(path), data, compress_type=ZIP_DEFLATED)
 
 
+def read_mesh(obj):
+    vertices = [tuple(float(v.get(k)) for k in "xyz") for v in obj.findall(".//{*}vertex")]
+    faces = [
+        tuple(int(t.get(k)) for k in ("v1", "v2", "v3")) for t in obj.findall(".//{*}triangle")
+    ]
+    return vertices, faces
+
+
 def verify_plate(title, items, objects):
     with ZipFile(ROOT / "print" / f"{title}.3mf") as z:
         assert z.testzip() is None and set(z.namelist()) == {
@@ -128,10 +136,7 @@ def verify_plate(title, items, objects):
     for item, (name, x, y) in zip(build, items):
         obj = root.find('{*}resources/{*}object[@id="' + item.get("objectid") + '"]')
         assert obj.get("name") == name
-        vs = [tuple(float(v.get(k)) for k in "xyz") for v in obj.findall(".//{*}vertex")]
-        ts = [
-            tuple(int(t.get(k)) for k in ("v1", "v2", "v3")) for t in obj.findall(".//{*}triangle")
-        ]
+        vs, ts = read_mesh(obj)
         assert (vs, ts) == objects[name], (title, name, "STL mismatch")
         transform = list(map(float, item.get("transform").split()))
         assert transform == [1, 0, 0, 0, 1, 0, 0, 0, 1, x, y, 0]

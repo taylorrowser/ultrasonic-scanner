@@ -84,7 +84,9 @@ python3 fit.py
 python3 x2d.py --check
 ```
 
-The first checks the STLs and two portable plates with the Python standard library. The second needs NumPy and manifold3d. The last uses Bambu Studio to reopen the native project in a clean settings directory and slice it offline. Reference dimensions in [fit.py](fit.py) are independent of the CAD parameters. The tests cover mesh integrity, 3MF content and placement, 0.2 mm sections, surface angles, mechanical clearances, lead routes, the track, static balance, 55 recessed ticks and 271 deck positions at 1° intervals from −135° to +135°. Board dimensions are based on the [Uno R3 reference](https://docs.arduino.cc/hardware/uno-rev3/), an [HC-SR04 drawing](https://akizukidenshi.com/goodsaffix/hc-sr04_v20.pdf) and photo estimates for the driver.
+The first checks the STLs and two portable plates with the Python standard library. The second needs NumPy and manifold3d. The last compares each embedded mesh with its STL, then uses Bambu Studio to reopen the project in a clean settings directory and slice it offline. Run `python3 -m unittest test_x2d` to test the mesh comparison without a slicer.
+
+Reference dimensions in [fit.py](fit.py) are independent of the CAD parameters. The tests cover mesh integrity, 3MF content and placement, 0.2 mm sections, surface angles, mechanical clearances, lead routes, the track, static balance, 55 recessed ticks and 271 deck positions at 1° intervals from −135° to +135°. Board dimensions are based on the [Uno R3 reference](https://docs.arduino.cc/hardware/uno-rev3/), an [HC-SR04 drawing](https://akizukidenshi.com/goodsaffix/hc-sr04_v20.pdf) and photo estimates for the driver.
 
 To rebuild from [scanner.scad](scanner.scad), run `python3 build.py` with OpenSCAD and its Manifold backend on your path. Follow with `python3 x2d.py` to regenerate the editable project. Use `--help` for executable and preset directory options. The X2D export script reads the installed Bambu presets, loads both standard nozzle definitions, and saves twice so Studio records all five plate assignments.
 

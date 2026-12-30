@@ -6,11 +6,13 @@ import json
 import shutil
 import subprocess
 import tempfile
+from bisect import bisect_left, bisect_right
+from math import dist
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from build import LAYOUT, ROOT, stl
+from build import LAYOUT, MODEL, ROOT, read_mesh, stl
 
 APP = Path("/Applications/BambuStudio.app/Contents")
 PLATE = "01-compact-270"
@@ -99,7 +101,76 @@ def make_project(studio, profiles, work):
     return export(studio, work, "project", first)
 
 
+def translation(node):
+    # These exports only translate parts. Reject unexpected rotation or scaling.
+    matrix = list(map(float, node.attrib["transform"].split()))
+    assert matrix[:9] == [1, 0, 0, 0, 1, 0, 0, 0, 1] and len(matrix) == 12
+    return matrix[9:]
+
+
+def triangles(faces):
+    # Ignore face order and cyclic permutations, but preserve winding and duplicates.
+    return sorted(min((a, b, c), (b, c, a), (c, a, b)) for a, b, c in faces)
+
+
+def verify_part(name, embedded, source, offsets):
+    points, faces = embedded
+    vertices, expected = source
+    # Match coordinates before comparing indices. Studio can renumber vertices.
+    tol = 0.00001  # mm, above the 3MF float rounding error
+    order = sorted(range(len(vertices)), key=lambda i: vertices[i][0])
+    xs = [vertices[i][0] for i in order]
+    indices = []
+    for point in points:
+        v = tuple(p + d for p, d in zip(point, offsets, strict=True))
+        candidates = order[bisect_left(xs, v[0] - tol) : bisect_right(xs, v[0] + tol)]
+        matches = [i for i in candidates if dist(v, vertices[i]) <= tol]
+        assert len(matches) == 1, (name, "STL vertex mismatch", v)
+        indices.append(matches[0])
+    assert sorted(indices) == list(range(len(vertices))), (name, "STL vertex mismatch")
+    assert all(0 <= i < len(indices) for f in faces for i in f), name
+    mapped = (tuple(indices[i] for i in f) for f in faces)
+    assert triangles(mapped) == triangles(expected), (name, "STL triangle mismatch")
+
+
+def verify_meshes(archive, meshes):
+    """Compare Studio's centered parts to the STLs in their original coordinate system."""
+    model = ET.fromstring(archive.read("Metadata/model_settings.config"))
+    assert len(model.findall("plate")) == 1
+    assert len(model.findall("plate/model_instance")) == len(meshes)
+    assert len(model.findall("object")) == len(meshes)
+    root = ET.fromstring(archive.read(MODEL))
+    assert root.get("unit") == "millimeter"
+    items = root.findall("{*}build/{*}item")
+    assert len(items) == len(meshes)
+    layout = {name: (x, y, 0) for name, x, y in LAYOUT[PLATE]}
+    for item in items:
+        oid = item.attrib["objectid"]
+        meta = model.find(f"object[@id='{oid}']")
+        assert meta.find("metadata[@key='extruder']").attrib["value"] == "1"
+        name = meta.find("metadata[@key='name']").attrib["value"]
+        assert name in layout and item.get("printable") == "1", name
+        obj = root.find(f"{{*}}resources/{{*}}object[@id='{oid}']")
+        (component,) = obj.findall("{*}components/{*}component")
+        path = component.attrib[
+            "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
+        ]
+        part = ET.fromstring(archive.read(path.lstrip("/")))
+        assert part.get("unit") == "millimeter"
+        pid = component.attrib["objectid"]
+        mesh = read_mesh(part.find(f"{{*}}resources/{{*}}object[@id='{pid}']"))
+        # Undo Studio's recentering using the actual plate and component translations.
+        offsets = [
+            a + b - c
+            for a, b, c in zip(
+                translation(item), translation(component), layout.pop(name), strict=True
+            )
+        ]
+        verify_part(name, mesh, meshes[name], offsets)
+
+
 def verify(studio, work, path):
+    meshes = {name: stl(name) for name, _, _ in LAYOUT[PLATE]}
     with ZipFile(path) as archive:
         assert not any(name.endswith(".gcode") for name in archive.namelist())
         settings = json.loads(archive.read("Metadata/project_settings.config"))
@@ -107,13 +178,7 @@ def verify(studio, work, path):
         assert settings["print_settings_id"] == PROCESS and settings["layer_height"] == "0.2"
         assert settings["filament_settings_id"] == [FILAMENT]
         assert all(settings[key] == value for key, value in PRINT.items())
-        model = ET.fromstring(archive.read("Metadata/model_settings.config"))
-        assert len(model.findall("plate")) == 1
-        assert len(model.findall("plate/model_instance")) == 5
-        assert all(
-            obj.find("metadata[@key='extruder']").get("value") == "1"
-            for obj in model.findall("object")
-        )
+        verify_meshes(archive, meshes)
 
     # Slice the finished download with its own settings. Only the editable 3MF survives.
     folder = export(studio, work, "check", path, "--slice", "0").parent
@@ -126,10 +191,14 @@ def verify(studio, work, path):
     objects = {obj["name"]: obj for obj in plate["objects"]}
     for name, x, y in LAYOUT[PLATE]:
         obj = objects[name]
-        vertices, faces = stl(name)
+        vertices, faces = meshes[name]
         assert obj["triangle_count"] == len(faces)
         for coords, offset, start, size in zip(
-            zip(*vertices), (x, y, 0), ("x", "y", "z"), ("width", "depth", "height"), strict=True
+            zip(*vertices, strict=True),
+            (x, y, 0),
+            ("x", "y", "z"),
+            ("width", "depth", "height"),
+            strict=True,
         ):
             assert abs(obj["bbox"][start] - min(coords) - offset) < 0.001, (name, start)
             assert abs(obj["bbox"][size] - (max(coords) - min(coords))) < 0.001, (name, size)
