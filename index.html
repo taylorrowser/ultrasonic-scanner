@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>USB Radar</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif}
+main{max-width:490px;margin:auto}
+section{--ink:#baffd7;--grid:#235043;--dim:#84bda4;--ray:#66ffac;--base:#041915;--soft:#12342b;background:var(--base);color:var(--ink);border-radius:var(--radius,18px);overflow:hidden;padding:16px}
+section.light{--base:#f4f6f8;--soft:#e1e6eb;--grid:#cdd6dd;--dim:#536574;--ink:#162c3b;--ray:#148472}
+header,nav{display:flex;align-items:center;gap:4px}
+header{justify-content:space-between}
+nav,button{border-radius:24px}
+nav{background:var(--soft);padding:3px}
+button{background:transparent;border:0;color:var(--dim);font:550 13px system-ui;cursor:pointer;padding:7px 12px}
+button[aria-pressed=true]{color:var(--base);background:var(--ink)}
+button:focus-visible{outline:2px solid var(--ray)}
+small{color:var(--dim);font:11px ui-monospace,monospace;letter-spacing:1px;margin-left:auto}
+svg{width:100%;display:block;font:16px ui-monospace,monospace;text-anchor:middle;fill:var(--dim)}
+footer{text-align:center;font-size:14px;color:var(--dim)}
+p{margin:0 0 12px}
+#usb,#run{border:1px solid var(--grid);color:var(--ink)}
+#run{background:var(--ink);color:var(--base)}
+button:disabled{opacity:.55}
+a,summary{color:var(--ink);font-size:13px;cursor:pointer}
+details{padding-top:14px}details p{text-align:left;margin:12px 0}
+footer button{border:1px solid var(--grid);margin:3px;color:var(--ink)}
+#usb,#mode,#arm{background:var(--ink);color:var(--base)}
+#usb{margin-right:12px}
+</style>
+<main><section>
+<header><nav><button aria-pressed="true">Radar</button><button aria-pressed="false">Proximity</button></nav><small>BENCH · ±5°</small></header>
+<svg viewBox="0 0 600 518" role="img" aria-label="USB range straight ahead. Outer ring is one metre.">
+<defs><filter id="blur"><feGaussianBlur stdDeviation="4"/></filter></defs>
+<g id="grid"></g><g id="trail"></g><g id="contacts"></g>
+<g id="beam" opacity=".35"><path d="M300 266V26" stroke="var(--ray)" stroke-width="2.4"/><circle cx="300" cy="26" r="4" fill="var(--ray)"/></g>
+<circle cx="300" cy="266" r="7" fill="var(--ray)"/>
+<text id="angle" x="300" y="346" fill="var(--ink)"></text>
+<text id="distance" x="300" y="434" font-size="44" font-weight="600" fill="var(--ink)"></text>
+<text x="300" y="463" letter-spacing="2" font-size="14">DISTANCE</text>
+</svg><footer>
+<p id="status" role="status">Upload Scanner.ino once. Close Serial Monitor before connecting.</p>
+<div id="controls" hidden>
+<div id="check">
+<button data-act="K">Learn remote</button>
+<button data-act="A" id="arm">Enable jogs</button>
+</div>
+<div id="motion" hidden>
+<button data-act="L">← Left</button>
+<button data-act="H" id="home">Set left mark</button>
+<button data-act="P" id="mode">Start sweep</button>
+<button data-act="R">Right →</button>
+</div>
+<button data-act="S">Stop</button><span id="key"></span>
+</div>
+<button id="usb">Connect USB</button>
+<a href="Scanner/Scanner.ino" download="Scanner.ino">Download sketch</a>
+<details><summary>Setup &amp; controls</summary>
+<p>Open Scanner.ino in Arduino IDE, accept the folder prompt and upload to Uno. Close Serial Monitor. Connect here in desktop Chrome.</p>
+<p>Choose Learn remote and tap each requested key once. Test the labels before enabling jogs. Pair again after reset. You can also use the screen alone.</p>
+<p>With the shaft free, enable jogs. Check direction with a single tap. Align visually to the −5° mark or use the current position for a bench test. Never drive into a stop. Set left with 0, then press Play to sweep. Pause to jog. FUNC/STOP stops. Disconnect to realign.</p>
+<p>The dot is the fixed sensor reading. Motor angles are estimates. Only test unloaded until assembled direction, power and cable clearance are checked.</p>
+<a href="Radar.html">Previous three-reading test</a> · <a href="Designs.html">Simulation</a>
+</details>
+</footer></section></main>
+<script>
+const get=id=>document.getElementById(id)
+const buttons=document.querySelectorAll('nav button')
+function point(a,r){
+const t=a*Math.PI/180
+return [300+r*Math.sin(t),266-r*Math.cos(t)]
+}
+function arc(r,a,b){
+return 'M'+point(a,r)+' A'+r+' '+r+' 0 '+(b-a>180?1:0)+' 1 '+point(b,r)
+}
+function line(d,c,w=1,attrs=''){
+return '<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" '+attrs+'/>'
+}
+let grid=''
+for(let r=60;r<=240;r+=60)grid+=line(arc(r,-135,135),'var(--grid)')
+for(let a=-135;a<=135;a+=45)grid+=line('M300 266L'+point(a,240),'var(--grid)')
+for(let a=-135;a<=135;a+=3)grid+=line('M'+point(a,240)+'L'+point(a,a%15?237:232),'var(--dim)')
+get('grid').innerHTML=grid+'<text x="300" y="18">1 m</text><text x="111" y="459">−135°</text><text x="489" y="459">+135°</text>'
+const usb=get('usb'),say=s=>get('status').textContent=s
+const names={L:'Left',R:'Right',H:'Set left',P:'Play / Pause',S:'Stop','?':'Unassigned'}
+const prompts=['⏮ Previous','⏭ Next','0','▶Ⅱ Play / Pause','FUNC/STOP']
+let port,reader,writer,timer,busy=false,closing=false,last=0,cm=-1,light=false
+function draw(){
+get('distance').textContent=cm<0?'—':cm+' cm'
+get('contacts').innerHTML=cm<=0||cm>100?'':light?
+line(arc(cm*2.4,-6,6),'#ed8223',9,'stroke-linecap="round"'):
+'<circle cx="300" cy="'+(266-cm*2.4)+'" r="7" fill="var(--ray)"/>'
+}
+buttons.forEach((btn,i)=>btn.onclick=()=>{
+light=i===1
+document.querySelector('section').classList.toggle('light',light)
+buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+draw()
+})
+function clearPanel(){
+get('controls').hidden=true
+get('angle').textContent=''
+get('key').textContent=''
+cm=-1
+draw()
+}
+function accept(s){
+if(/^KEY [LRHPS?]$/.test(s)){
+get('key').textContent='Remote · '+names[s.at(-1)]
+return
+}
+const m=s.match(/^SCAN ([KTAMS]) ([0-5]) (-?\d+) (-?\d+)$/)
+if(!m)return
+last=Date.now()
+const [,state,n,pos,d]=m
+cm=+d
+draw()
+const align=state==='A',locked='TK'.includes(state)
+get('controls').hidden=false
+get('check').hidden=!locked
+get('motion').hidden=locked
+get('arm').hidden=state==='K'
+get('mode').hidden=align
+get('home').hidden=!align
+get('mode').textContent=state==='S'?'Pause':'Start sweep'
+get('angle').textContent=locked||align?'Fixed':'Motor '+(pos*5/28).toFixed(1)+'°'
+say(({K:'Press '+prompts[n]+' once ('+(+n+1)+'/5)',T:n==='5'?'Test remote buttons. Motor locked.':'Motor locked. Learn remote or use screen controls.',A:'Jog to the left test mark (−5°), then set it.',M:'Manual · Tap to jog or start the sweep.',S:'Sweeping ±5° · Sensor fixed'})[state]+(cm<0?' No echo.':cm>100?' Beyond 1 m.':''))
+}
+async function send(c){
+if(!writer||busy||closing)return
+busy=true
+try{await writer.write(new TextEncoder().encode(c))}
+catch{reader?.cancel().catch(()=>{})}
+finally{busy=false}
+}
+document.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
+if(Date.now()-last<1200||b.dataset.act==='S')send(b.dataset.act)
+})
+async function closeUSB(){
+closing=true
+usb.disabled=true
+clearInterval(timer)
+try{await writer?.write(new TextEncoder().encode('!'))}catch{}
+try{await reader?.cancel()}catch{}
+}
+usb.onclick=async()=>{
+if(port)return closeUSB()
+usb.disabled=true
+let pending=''
+try{
+port=await navigator.serial.requestPort()
+await port.open({baudRate:9600})
+reader=port.readable.getReader()
+writer=port.writable.getWriter()
+usb.textContent='Disconnect'
+usb.disabled=false
+say('Waiting for Scanner.ino…')
+const decoder=new TextDecoder()
+last=Date.now()
+await send('!?')
+timer=setInterval(()=>{
+if(Date.now()-last>3000){
+clearPanel()
+say('No scanner data. Disconnect and check the sketch.')
+}
+send('?')
+},400)
+while(!closing){
+const {value,done}=await reader.read()
+if(done||closing)break
+pending+=decoder.decode(value,{stream:true})
+const lines=pending.split('\n')
+pending=lines.pop().slice(-128)
+for(const row of lines)accept(row.trim())
+}
+say(closing?'Disconnected.':'USB lost. Reconnect and align again.')
+}catch(e){
+say(e.name==='NotFoundError'?'Choose the Uno to connect.':'USB unavailable. Close Serial Monitor and other scanner tabs, then reconnect.')
+}finally{
+clearInterval(timer)
+clearPanel()
+usb.disabled=true
+reader?.releaseLock()
+writer?.releaseLock()
+try{await port?.close()}catch{}
+port=reader=writer=null
+usb.textContent='Connect USB'
+usb.disabled=closing=busy=false
+}
+}
+if(!navigator.serial){
+say('Open this page in desktop Chrome to connect.')
+usb.disabled=true
+}
+clearPanel()
+</script></html>
