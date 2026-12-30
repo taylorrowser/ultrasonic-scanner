@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>270° scanner · Simulation</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif}
+main{max-width:740px;margin:auto}
+section{--ink:#baffd7;--grid:#235043;--dim:#84bda4;--ray:#66ffac;--base:#041915;--soft:#12342b;background:var(--base);color:var(--ink);border-radius:var(--radius,18px);overflow:hidden;padding:16px}
+section.light{--base:#f4f6f8;--soft:#e1e6eb;--grid:#cdd6dd;--dim:#536574;--ink:#162c3b;--ray:#148472}
+header,nav{display:flex;align-items:center;gap:4px}
+header{justify-content:space-between}
+nav,button{border-radius:24px}
+nav{background:var(--soft);padding:3px}
+button{background:transparent;border:0;color:var(--dim);font:550 13px system-ui;cursor:pointer;padding:7px 12px}
+button[aria-pressed=true]{color:var(--base);background:var(--ink)}
+button:focus-visible{outline:2px solid var(--ray)}
+#pause{font-size:18px;line-height:20px;width:36px;padding:6px}
+small{color:var(--dim);font:11px ui-monospace,monospace;letter-spacing:1px;margin-left:auto}
+svg{width:100%;display:block;font:16px ui-monospace,monospace;text-anchor:middle;fill:var(--dim)}
+</style>
+<main><section>
+<header><nav><button aria-pressed="true">Radar</button><button aria-pressed="false">Proximity</button></nav><small>DEMO</small><button id="pause" aria-label="Pause scan">Ⅱ</button></header>
+<svg viewBox="0 0 600 518" role="img" aria-label="Simulated scan, 135 degrees either side of forward. Outer ring is one metre.">
+<defs><filter id="blur"><feGaussianBlur stdDeviation="4"/></filter></defs>
+<g id="grid"></g><g id="trail"></g><g id="contacts"></g>
+<g id="beam"><path d="M300 266V26" stroke="var(--ray)" stroke-width="2.4"/><circle cx="300" cy="26" r="4" fill="var(--ray)"/></g>
+<circle cx="300" cy="266" r="7" fill="var(--ray)"/>
+<text id="angle" x="300" y="346" fill="var(--ink)"></text>
+<text id="distance" x="300" y="434" font-size="44" font-weight="600" fill="var(--ink)"></text>
+<text x="300" y="463" letter-spacing="2" font-size="14">NEAREST</text>
+</svg></section></main>
+<script>
+const get=id=>document.getElementById(id)
+const buttons=document.querySelectorAll('nav button')
+const objects=[[-119,-96,73],[-67,-44,52],[-26,6,86],[20,45,35],[72,97,66],[112,127,90]]
+const samples=[]
+let time=0,last=null,paused=false,light=false
+function point(a,r){
+const t=a*Math.PI/180
+return [300+r*Math.sin(t),266-r*Math.cos(t)]
+}
+function arc(r,a,b){
+return 'M'+point(a,r)+' A'+r+' '+r+' 0 '+(b-a>180?1:0)+' 1 '+point(b,r)
+}
+function line(d,c,w=1,attrs=''){
+return '<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" '+attrs+'/>'
+}
+let grid=''
+for(let r=60;r<=240;r+=60)grid+=line(arc(r,-135,135),'var(--grid)')
+for(let a=-135;a<=135;a+=45)grid+=line('M300 266L'+point(a,240),'var(--grid)')
+for(let a=-135;a<=135;a+=3)grid+=line('M'+point(a,240)+'L'+point(a,a%15?237:232),'var(--dim)')
+get('grid').innerHTML=grid+'<text x="300" y="18">1 m</text><text x="111" y="459">−135°</text><text x="489" y="459">+135°</text>'
+for(const [lo,hi,base] of objects){
+const group=[]
+for(let a=lo;a<=hi;a+=1.5){
+const u=(a-lo)/(hi-lo)*2-1
+group.push({a,d:base+u*u*7,b:base+u*u*7,stamp:-10})
+}
+samples.push(group)
+}
+function draw(){
+const phase=(time*45+104)%540
+const dir=phase<270?1:-1
+const angle=135-Math.abs(270-phase)
+get('beam').setAttribute('transform','rotate('+angle+' 300 266)')
+get('angle').textContent=Math.round(angle)+'°'
+let trail=''
+for(let i=0;i<32;i++){
+const a=angle-dir*i
+if(Math.abs(a-dir)>135)break
+trail+='<path d="'+arc(239,Math.min(a,a-dir),Math.max(a,a-dir))+'L300 266Z" fill="var(--ray)" opacity="'+((light ? .12 : .29)*(1-i/32)**2)+'"/>'
+}
+get('trail').innerHTML=trail
+let marks='',nearest=Infinity
+for(const group of samples){
+let path=''
+for(const p of group){
+if(Math.abs(p.a-angle)<.8){
+p.stamp=time
+p.d=p.b+Math.sin(time*.85+p.a*.012)*3
+}
+nearest=Math.min(nearest,p.d)
+const [x,y]=point(p.a,p.d*2.4)
+if(light){path+=(path?'L':'M')+x+' '+y;continue}
+const flash=Math.max(0,1-(time-p.stamp)/1.2)
+marks+='<circle cx="'+x+'" cy="'+y+'" r="'+(2.6+flash*2)+'" fill="var(--ray)" opacity="'+(.65+.35*flash)+'"/>'
+}
+if(light){
+const c=group[0].b<45?'#ed8223':'#8ca2b2'
+marks+=line(path,c,22,'stroke-linecap="round" opacity=".14"')+line(path,c,7,'stroke-linecap="round" stroke-linejoin="round"')
+}
+}
+get('contacts').innerHTML=light?marks:'<g filter="url(#blur)">'+marks+'</g>'+marks
+get('distance').textContent=Math.round(nearest)+' cm'
+}
+buttons.forEach((btn,i)=>btn.onclick=()=>{
+light=i===1
+document.querySelector('section').classList.toggle('light',light)
+buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+draw()
+})
+function toggle(){
+paused=!paused
+get('pause').textContent=paused?'▶':'Ⅱ'
+get('pause').setAttribute('aria-label',paused?'Resume scan':'Pause scan')
+}
+get('pause').onclick=toggle
+if(matchMedia('(prefers-reduced-motion: reduce)').matches)toggle()
+function frame(now){
+if(last===null||paused)last=now
+if(now-last>=1000/40){
+time+=Math.min(33,now-last)/1000
+last=now
+draw()
+}
+requestAnimationFrame(frame)
+}
+draw()
+requestAnimationFrame(frame)
+</script></html>

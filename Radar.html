@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>USB Radar</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif}
+main{max-width:610px;margin:auto}
+section{--ink:#baffd7;--grid:#235043;--dim:#84bda4;--ray:#66ffac;--base:#041915;--soft:#12342b;background:var(--base);color:var(--ink);border-radius:var(--radius,18px);overflow:hidden;padding:16px}
+section.light{--base:#f4f6f8;--soft:#e1e6eb;--grid:#cdd6dd;--dim:#536574;--ink:#162c3b;--ray:#148472}
+header,nav{display:flex;align-items:center;gap:4px}
+header{justify-content:space-between}
+nav,button{border-radius:24px}
+nav{background:var(--soft);padding:3px}
+button{background:transparent;border:0;color:var(--dim);font:550 13px system-ui;cursor:pointer;padding:7px 12px}
+button[aria-pressed=true]{color:var(--base);background:var(--ink)}
+button:focus-visible{outline:2px solid var(--ray)}
+small{color:var(--dim);font:11px ui-monospace,monospace;letter-spacing:1px;margin-left:auto}
+svg{width:100%;display:block;font:16px ui-monospace,monospace;text-anchor:middle;fill:var(--dim)}
+footer{text-align:center;font-size:14px;color:var(--dim)}
+p{margin:0 0 12px}
+#usb,#run{border:1px solid var(--grid);color:var(--ink)}
+#run{background:var(--ink);color:var(--base)}
+button:disabled{opacity:.55}
+</style>
+<main><section>
+<header><nav><button aria-pressed="true">Radar</button><button aria-pressed="false">Proximity</button></nav><small>FIXED SENSOR</small></header>
+<svg viewBox="0 0 600 518" role="img" aria-label="USB range straight ahead. Outer ring is one metre.">
+<defs><filter id="blur"><feGaussianBlur stdDeviation="4"/></filter></defs>
+<g id="grid"></g><g id="trail"></g><g id="contacts"></g>
+<g id="beam" opacity=".35"><path d="M300 266V26" stroke="var(--ray)" stroke-width="2.4"/><circle cx="300" cy="26" r="4" fill="var(--ray)"/></g>
+<circle cx="300" cy="266" r="7" fill="var(--ray)"/>
+<text id="angle" x="300" y="346" fill="var(--ink)"></text>
+<text id="distance" x="300" y="434" font-size="44" font-weight="600" fill="var(--ink)"></text>
+<text x="300" y="463" letter-spacing="2" font-size="14">DISTANCE</text>
+</svg><footer>
+<p id="status" role="status">Close Arduino Serial Monitor, then select the Uno.</p>
+<button id="usb">Connect USB</button>
+<button id="run" hidden>Run 5° motor test</button>
+</footer></section></main>
+<script>
+const get=id=>document.getElementById(id)
+const buttons=document.querySelectorAll('nav button')
+function point(a,r){
+const t=a*Math.PI/180
+return [300+r*Math.sin(t),266-r*Math.cos(t)]
+}
+function arc(r,a,b){
+return 'M'+point(a,r)+' A'+r+' '+r+' 0 '+(b-a>180?1:0)+' 1 '+point(b,r)
+}
+function line(d,c,w=1,attrs=''){
+return '<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" '+attrs+'/>'
+}
+let grid=''
+for(let r=60;r<=240;r+=60)grid+=line(arc(r,-135,135),'var(--grid)')
+for(let a=-135;a<=135;a+=45)grid+=line('M300 266L'+point(a,240),'var(--grid)')
+for(let a=-135;a<=135;a+=3)grid+=line('M'+point(a,240)+'L'+point(a,a%15?237:232),'var(--dim)')
+get('grid').innerHTML=grid+'<text x="300" y="18">1 m</text><text x="111" y="459">−135°</text><text x="489" y="459">+135°</text>'
+const usb=get('usb'),run=get('run')
+const say=message=>get('status').textContent=message
+let light=false,reading='',port,reader,timer,closing=false
+function draw(){
+const d=parseFloat(reading)
+get('distance').textContent=reading||'—'
+get('angle').textContent=d>100?'Beyond 1 m':'0°'
+get('contacts').innerHTML=!(d>0&&d<=100)?'':light?
+line(arc(d*2.4,-6,6),'#ed8223',9,'stroke-linecap="round"'):
+'<circle cx="300" cy="'+(266-d*2.4)+'" r="13" fill="var(--ray)" filter="url(#blur)"/><circle cx="300" cy="'+(266-d*2.4)+'" r="6" fill="var(--ink)"/>'
+}
+buttons.forEach((btn,i)=>btn.onclick=()=>{
+light=i===1
+document.querySelector('section').classList.toggle('light',light)
+buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+draw()
+})
+function clearReading(){
+reading=''
+draw()
+}
+function timeout(ms,message){
+clearTimeout(timer)
+timer=setTimeout(()=>{clearReading();say(message)},ms)
+}
+let results=[]
+function accept(s){
+if(s==='Send g to start'){
+clearTimeout(timer)
+clearReading()
+results=[]
+run.hidden=false
+say('Ready. Leave the motor shaft free. It will turn and return once.')
+}else if(s==='Done'&&results.length){
+clearTimeout(timer)
+say(results.join(' · ')+' — Finished. Reconnect to repeat.')
+}else{
+const m=s.match(/^(?:(Start|Out|Back): )?(No echo|\d+(?:\.\d+)? cm)$/)
+if(!m)return
+run.hidden=true
+reading=m[2]
+draw()
+if(m[1])results.push(m[1]+' '+reading)
+say(m[1]?results.join(' · '):'Live · USB')
+timeout(m[1]?6500:2500,'Readings stopped. Disconnect and reconnect.')
+}
+}
+run.onclick=async()=>{
+if(run.hidden||!port?.writable||closing)return
+run.hidden=true
+say('Running motor test…')
+timeout(6500,'No reply. Disconnect and reconnect.')
+let writer
+try{
+writer=port.writable.getWriter()
+await writer.write(new TextEncoder().encode('g'))
+}catch{say('Could not send. Reconnect USB.')}
+finally{writer?.releaseLock()}
+}
+async function listen(device){
+const decoder=new TextDecoder()
+let pending=''
+try{
+reader=device.readable.getReader()
+while(!closing){
+const {value,done}=await reader.read()
+if(done||closing)break
+pending+=decoder.decode(value,{stream:true})
+const lines=pending.split('\n')
+pending=lines.pop().slice(-128)
+for(const s of lines)accept(s.trim())
+}
+}catch{}finally{
+clearTimeout(timer)
+usb.disabled=true
+run.hidden=true
+reader?.releaseLock()
+reader=null
+clearReading()
+try{await device.close()}catch{}
+port=null
+say(closing?'Disconnected.':'USB lost. Check the cable and reconnect.')
+usb.textContent='Connect USB'
+usb.disabled=closing=false
+}
+}
+usb.onclick=async()=>{
+usb.disabled=true
+if(port){
+closing=true
+run.hidden=true
+try{await reader.cancel()}catch{}
+return
+}
+try{
+const device=await navigator.serial.requestPort()
+await device.open({baudRate:9600})
+port=device
+usb.textContent='Disconnect'
+say('Waiting for the Uno…')
+timeout(5500,'No data. Press RESET once on the Uno or check the selected port.')
+listen(device)
+}catch(e){
+say(e.name==='NotFoundError'?'No port selected.':'Close Serial Monitor and other serial tabs, then retry.')
+}finally{usb.disabled=false}
+}
+if(!navigator.serial){
+say('Open this file in Google Chrome on your Mac to use USB.')
+usb.disabled=true
+}
+draw()
+</script></html>
