@@ -50,7 +50,7 @@ a{color:var(--dim)}
 <div><span id="status" role="status">Close Arduino Serial Monitor, then connect your Uno.</span> <span id="key"></span></div>
 <div id="controls" hidden>
 <div class="row" id="check">
-<button data-act="K">Learn remote</button>
+
 <button data-act="A" class="primary" id="arm">Align scanner</button>
 </div>
 <div class="row" id="motion" hidden>
@@ -63,7 +63,7 @@ a{color:var(--dim)}
 <button id="cancel" data-act="S" hidden>Cancel</button>
 <button class="secondary" data-act="V" id="flip" hidden>Swap left / right</button>
 <button class="secondary" data-act="Z" id="reset" hidden>Realign</button>
-<button class="secondary" id="widen" hidden></button>
+<button class="secondary" id="learn" data-act="K">Learn remote</button>
 </div>
 </div>
 <div id="setup"><a href="https://github.com/taylorrowser/ultrasonic-scanner/archive/refs/heads/main.zip">Download scanner kit</a></div>
@@ -89,9 +89,9 @@ get('grid').innerHTML=grid+'<text id="outer" x="300" y="17"></text><text x="111"
 const usb=get('usb'),say=s=>get('status').textContent=s
 const names={L:'Left',R:'Right',H:'Set left',P:'Play / Pause',S:'Stop','?':'Unassigned'}
 const prompts=['⏮ Previous','⏭ Next','0','▶Ⅱ Play / Pause','FUNC/STOP']
-const stages=[5,15,30,60,90,135]
+const span=135
 let port,reader,writer,timer,closing=false,last=0,cm=-1,light=false
-let stage=0,angle=null,previous=null,legacy=false,state='',direction=1
+let angle=null,previous=null,state='',direction=1
 const returns=new Map()
 function measure(a,d){
 previous=angle
@@ -117,7 +117,7 @@ let marks='',trail='',prior=null
 if(angle!==null&&state==='S'){
 for(let i=0;i<22;i++){
 const a=angle-direction*i
-if(Math.abs(a-direction)>stages[stage])break
+if(Math.abs(a-direction)>span)break
 trail+='<path d="'+arc(239,Math.min(a,a-direction),Math.max(a,a-direction))+'L300 266Z" fill="var(--ray)" opacity="'+(.22*(1-i/22)**2)+'"/>'
 }
 }
@@ -168,13 +168,15 @@ const m=s.match(/^SCAN ([KTAMS]) ([0-5]) (-?\d+) (-?\d+)(?: ([0-5]) (-?1))?$/)
 if(!m)return
 last=Date.now()
 const [,next,n,pos,d,range,sign]=m
-legacy=range===undefined
-stage=Number(range||0)
+if(range!=='5'){
+clearPanel()
+say('Upload the new Scanner.ino for 270° controls.')
+return
+}
 if(next!==state&&!(next==='M'&&state==='S'))release()
 state=next
 const align=state==='A',locked='TK'.includes(state),auto=state==='S'
-const span=stages[stage]
-const a=legacy?pos*5/28:pos*360/2048
+const a=pos*360/2048
 measure(locked||align?null:Math.max(-span,Math.min(span,a)),+d)
 draw()
 get('setup').hidden=true
@@ -184,13 +186,13 @@ get('cancel').hidden=state!=='K'
 get('motion').hidden=locked
 get('mode').hidden=!auto&&state!=='M'
 get('home').hidden=!align
-get('flip').hidden=!align||legacy
-get('reset').hidden=locked||align||legacy
-get('widen').hidden=legacy||state!=='M'||stage===5
-get('widen').textContent='Expand to ±'+stages[stage+1]+'°'
+get('flip').hidden=!align
+get('reset').hidden=locked||align
+get('learn').hidden=state==='K'
+if(state==='K')get('key').textContent=''
 get('mode').textContent=auto?'Ⅱ Pause':'▶ Start sweep'
-const msg={K:'Press '+prompts[n]+' once ('+(+n+1)+'/5)',T:n==='5'?'Remote ready · Motor locked':'Motor locked · Remote optional',A:'Align with −5° on the base, then set left.'+(sign==='-1'?' Direction swapped.':''),M:'Manual · ±'+span+'° · Hold to move',S:'Sweeping ±'+span+'°'}
-say(msg[state]+(cm<0?' · No echo':cm>+get('scale').value?' · Beyond display range':'')+(legacy?' · Old sketch: upload updated Scanner.ino for full controls.':''))
+const msg={K:'Press '+prompts[n]+' once ('+(+n+1)+'/5)',T:'Motor locked · Test remote keys or align',A:'Free jog · Watch cable slack. Align at −135°, then set left.'+(sign==='-1'?' Direction swapped.':''),M:'Manual · ±'+span+'° · Hold to move',S:'Sweeping ±'+span+'°'}
+say(msg[state]+(cm<0?' · No echo':cm>+get('scale').value?' · Beyond display range':''))
 }
 async function send(c){
 if(!writer||closing)return
@@ -235,10 +237,6 @@ if(!e.repeat)press(document.querySelector('[data-act='+ (e.key==='ArrowLeft'?'L'
 window.onkeyup=e=>{if(e.key.startsWith('Arrow'))release()}
 window.onblur=release
 document.onvisibilitychange=()=>{if(document.hidden){release();send('S')}}
-get('widen').onclick=()=>{
-release()
-if(confirm('Expand to ±'+stages[stage+1]+'°? Confirm both ends of the current sweep matched the marks and the USB cable has slack for the next range.'))send('+')
-}
 async function closeUSB(){
 closing=true
 release()

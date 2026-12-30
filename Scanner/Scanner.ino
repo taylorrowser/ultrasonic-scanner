@@ -31,15 +31,18 @@ ISR(PCINT0_vect) {
 if(!(PINB&1)) edge(micros());
 }
 
-// Nominal 2048 wave steps/revolution. Widen one stage only while stopped.
-const int bounds[]={28,85,171,341,512,768};
-int stage=0,limit=bounds[0],polarity=1;
+// 135 degrees from center, nominal 2048 wave steps per turn.
+const int limit=768;
+int polarity=1;
 char held=0;
 uint32_t lastFrame,previous;
 bool hasPrevious=false;
 const char actions[]="LRHPS";
-uint32_t keys[5],heartbeat,lastStep,lastRead;
-int learned=0,pos=0,target=0,phase=0,dir=1;
+// Previous, Next, 0, Play/Pause and FUNC/STOP in NEC wire order.
+uint32_t keys[5]={0xBB44FF00UL,0xBC43FF00UL,0xE916FF00UL,0xBF40FF00UL,0xB847FF00UL};
+uint32_t pending[5];
+uint32_t heartbeat,lastStep,lastRead;
+int learned=5,pos=0,target=0,phase=0,dir=1;
 bool online=false,armed=false,homed=false,sweep=false,learning=false;
 int distance=-1;
 void off() {
@@ -51,11 +54,15 @@ sweep=false;
 target=pos;
 off();
 }
+void cancelLearning() {
+learning=false;
+learned=5;
+}
 void resetSession() {
 stopMotion();
-armed=homed=learning=online=false;
-pos=target=stage=0;
-limit=bounds[0];
+cancelLearning();
+armed=homed=online=false;
+pos=target=0;
 }
 void report() {
 Serial.print("SCAN ");
@@ -67,7 +74,7 @@ Serial.print(homed?pos:0);
 Serial.print(' ');
 Serial.print(distance);
 Serial.print(' ');
-Serial.print(stage);
+Serial.print(5); // original protocol range index for ±135 degrees
 Serial.print(' ');
 Serial.println(polarity);
 }
@@ -81,24 +88,23 @@ return;
 if(!online) return;
 if(c=='S') {
 stopMotion();
-learning=false;
+cancelLearning();
 } else if(c=='Z') {
 stopMotion();
-learning=armed=homed=false;
-pos=target=stage=0;
-limit=bounds[0];
-} else if(c=='K' && !armed) {
+cancelLearning();
+armed=homed=false;
+pos=target=0;
+} else if(c=='K') {
+stopMotion();
 learned=0;
 learning=true;
-} else if(c=='A' && !learning && !armed) {
+} else if(learning) return;
+else if(c=='A' && !armed) {
 armed=true;
 } else if(!armed) return;
 else if(c=='V' && !homed && pos==target) {
 polarity=-polarity;
 held=0;
-} else if(c=='+' && homed && !sweep && pos==target && stage<5) {
-held=0;
-limit=bounds[++stage];
 } else if(c=='H' && !homed && target==pos) {
 held=0;
 pos=target=-limit;
@@ -116,7 +122,10 @@ target=dir*limit;
 if(sweep) stopMotion();
 if(target!=pos) return;
 int delta=(c=='L'?-6:6);
-target=homed?constrain(pos+delta,-limit,limit):constrain(pos+delta,-768,768);
+// Until aligned there is no absolute angle. Rebase every jog to
+// prevent counter overflow without limiting the operator's travel.
+if(!homed) pos=0;
+target=homed?constrain(pos+delta,-limit,limit):delta;
 }
 }
 // A repeat can extend only a recent direction press. Never repeat Play or Home.
@@ -136,7 +145,7 @@ previous=code;
 hasPrevious=true;
 lastFrame=now;
 for(int i=0;i<learned;i++) {
-if(keys[i]!=code) continue;
+if((learning?pending[i]:keys[i])!=code) continue;
 char action=actions[i];
 Serial.print("KEY ");
 Serial.println(action);
@@ -147,8 +156,11 @@ if(action=='L'||action=='R') held=action;
 return;
 }
 if(learning) {
-keys[learned++]=code;
-if(learned==5) learning=false;
+pending[learned++]=code;
+if(learned==5) {
+for(int i=0;i<5;i++) keys[i]=pending[i];
+learning=false;
+}
 } else Serial.println("KEY ?");
 }
 void stepMotor() {

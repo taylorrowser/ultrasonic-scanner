@@ -8,11 +8,10 @@ Unplug USB before changing wires. HC-SR04 trigger D9, echo D10. ULN2003 IN1–4 
 
 ## Controls
 
-1. Optional remote setup. Select Learn remote. Tap Previous, Next, 0, Play/Pause and FUNC/STOP once each when prompted. Verify each label with the motor locked. Pairing lives in RAM. Learn again after reset.
-2. Select Align scanner. Tap Right once and watch the deck from above. If right moves the sensor left, use Swap left / right. Align by short taps with the −5° mark just left of center. Watch cable slack throughout. Do not force the deck or drive into a stop. No physical angle sensor is present.
-3. Choose Set left or press 0. This assigns −5° at the current position. Start sweep or Play/Pause toggles automatic motion. Left and Right (Previous and Next) jog once per tap and repeat on hold. Release finishes the current small jog. Escape or FUNC/STOP stops. USB removal cuts power.
-4. Watch both ends of the ±5° sweep. Pause and expand only after verifying travel against the marks and checking wire slack for the next range. Stages are ±5°, ±15°, ±30°, ±60°, ±90° and ±135°. Keep the sweep smaller if needed. Never run unattended.
-5. Realign stops the sweep, clears the map and returns to −5° setup. Repeat alignment after reset or lost steps. Losing the browser heartbeat disarms motion after about 1.8 seconds.
+1. With the motor locked, try Previous, Next, 0, Play/Pause and FUNC/STOP. Verify the screen shows Left, Right, Set left, Play/Pause and Stop. If labels differ or show Unassigned, choose Learn remote and tap each requested button once. Learning pauses motion and preserves alignment. Custom keys last until reset. The screen and remote share one set of controls.
+2. Select Align scanner. Watch the USB cable throughout. Tap Right and check the deck from above. Use Swap left / right if needed. Hold Left or Right to move freely during calibration. There is no angle limit until you set the reference. Never force the mechanism or drive into a stop.
+3. Align visually at the far left −135° mark. Select Set left or press 0. Verify slack over the full path before starting. Play/Pause or Start sweep moves back and forth between −135° and +135°. Watch the first pass and stop if wiring pulls. Escape or FUNC/STOP stops. Removing USB cuts power.
+4. Realign stops motion, clears the map and restores free alignment. Repeat after reset or lost steps. Losing the browser heartbeat disarms motion after about 1.8 seconds.
 
 ## Reading the display
 

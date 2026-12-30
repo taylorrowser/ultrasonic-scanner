@@ -25,44 +25,51 @@ uint32_t bits=0xff00UL|(uint32_t(c)<<16)|(uint32_t(byte(~c))<<24);
 for(int i=0;i<32;i++)edge(u+=(bits>>i&1)?2250:1125);
 assert(availableKey);t+=300;command('?');loop();
 }
+void tick(int n){
+while(n--){t+=10;command('?');loop();}
+}
 int main(){
-setup();command('?');command('K');
-for(int i=1;i<=5;i++)tap(i);
-assert(!armed&&learned==5);
-tap(1);assert(target==0);
-command('A');tap(1);assert(target==-6);
-for(int i=0;i<10;i++){t+=25;loop();}
-assert(pos==-6);
-// A new press then a short repeat moves twice.
-tap(2);
-for(int i=0;i<10;i++){t+=10;loop();}
-edge(u+=40000);edge(u+=11250);loop();
-assert(target==6);
-for(int i=0;i<10;i++){t+=10;loop();}
-tap(3);assert(homed&&pos==-limit);
-command('L');assert(target==-limit);tap(4);
+setup();command('?');
+tap(0x44);assert(!armed&&target==0);
+command('A');
+// Each jog must complete even after multiple turns worth of commands.
+for(int i=0;i<6000;i++){
+int before=phase;
+command(i<3000?'L':'R');
+tick(6);
+assert(phase==(before+2)%4&&pos==target);
+}
+tap(0x44);tick(6);assert(pos==-6);
+tap(0x43);tick(6);assert(pos==6);
+tap(0x16);assert(homed&&pos==-768);
+command('L');assert(target==-768);
+tap(0x40);assert(sweep&&target==768);
 edge(u+=40000);edge(u+=11250);loop();
 assert(sweep);
-bool reached=false;
-for(int i=0;i<180;i++){command('?');t+=25;loop();assert(abs(pos)<=limit);reached|=pos==limit;}
-assert(reached);tap(4);assert(!sweep);command('P');tap(5);assert(!sweep);
-for(int k=0;k<6;k++){
-assert(limit==bounds[k]);
-command('P');
-command('+');assert(stage==k);
 bool left=false,right=false;
-for(int i=0;i<4*limit+5;i++){
-command('?');t+=10;loop();
-assert(abs(pos)<=limit);
-left|=pos==-limit;right|=pos==limit;
+for(int i=0;i<3100;i++){
+tick(1);
+assert(abs(pos)<=768);
+left|=pos==-768;right|=pos==768;
 }
 assert(left&&right);
-command('S');command('+');
-}
-assert(stage==5);
-command('P');command('Z');assert(!sweep&&!homed&&!armed&&stage==0);
+command('S');assert(!sweep);
+command('P');tap(0x47);assert(!sweep);
+// Pair or cancel in place without losing the reference.
+int here=pos;
+command('K');tap(1);command('S');
+assert(keys[0]==0xBB44FF00UL&&homed&&pos==here);
+command('K');
+for(int i=1;i<=5;i++)tap(i);
+assert(!learning&&armed&&homed&&pos==here);
+tap(2);tick(6);assert(pos==here+6);
+edge(u+=40000);edge(u+=11250);loop();
+tick(6);assert(pos==here+12);
+command('L');tick(6);assert(pos==here+6);
+tap(4);assert(sweep);command('P');assert(!sweep);
+command('Z');assert(!sweep&&!homed&&!armed);
 command('A');command('V');assert(polarity==-1);
-command('H');assert(pos==-28);
+command('H');assert(pos==-768);
 command('P');t+=2000;loop();assert(!armed&&!homed&&!online&&!sweep);
 for(int i=2;i<=5;i++)assert(!pins[i]);
 }
